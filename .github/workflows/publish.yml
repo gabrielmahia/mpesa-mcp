@@ -66,12 +66,23 @@ jobs:
       - name: Install MCP Publisher (pinned version, checksum verified)
         if: steps.guard.outputs.skip != 'true'
         env:
-          PUBLISHER_VERSION: "1.8.1"
-          PUBLISHER_SHA256: "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc"  # mcp-publisher_linux_amd64.tar.gz, from registry_1.8.1_checksums.txt
+          PUBLISHER_VERSION: "1.8.23"
+          PUBLISHER_SHA256: "d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c"  # mcp-publisher_linux_amd64.tar.gz, from registry_1.8.23_checksums.txt
         run: |
           curl -sSLO "https://github.com/modelcontextprotocol/registry/releases/download/v${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
           echo "${PUBLISHER_SHA256}  mcp-publisher_linux_amd64.tar.gz" | sha256sum -c -
           tar xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
+      - name: Wait for this version to appear on PyPI
+        if: steps.guard.outputs.skip != 'true'
+        # the registry checks PyPI; publishing seconds after upload can fail with a 404 (mpesa-mcp v0.7.4, 2026-11-10)
+        run: |
+          pkg=$(jq -r '[.packages[] | select(.registryType=="pypi")][0].identifier' server.json); version=$(jq -r .version server.json)
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "https://pypi.org/pypi/$pkg/$version/json" || true)
+            if [ "$code" = "200" ]; then echo "PyPI serves $pkg $version (check $i)"; exit 0; fi
+            echo "PyPI answered $code for $pkg $version; waiting 15 s ($i/40)"; sleep 15
+          done
+          echo "::error::$pkg $version did not appear on PyPI within 10 minutes; re-run this job once it does"; exit 1
       - name: Login to MCP Registry
         if: steps.guard.outputs.skip != 'true'
         run: ./mcp-publisher login github-oidc
