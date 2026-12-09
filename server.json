@@ -1,5 +1,5 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.gabrielmahia/mpesa-mcp",
   "description": "M-Pesa Daraja and Africa's Talking MCP server: 24 tools; live payments and SMS need confirmation.",
   "repository": {
