@@ -94,10 +94,10 @@ def test_the_approval_is_bound_to_the_exact_message_and_recipients():
     assert confirm.state_is_valid_and_consume(state, "sms_send", MSG) is True and confirm.state_is_valid_and_consume(state, "sms_send", MSG) is False   # once only
 
 
-def test_the_prompt_shows_ten_recipients_then_the_count_and_truncates_a_long_message():
+def test_the_prompt_shows_every_recipient_and_the_whole_message():
     many = [f"+2547000000{i:02d}" for i in range(25)]
-    p = confirm.describe("sms_send", {"message": "x" * 700, "recipients": many, "sender_id": "ACME"})
-    assert "To 25 recipient(s)" in p and "+254700000009" in p and "+254700000010" not in p and "and 15 more" in p and "[...]" in p and "Sender ID: ACME" in p
+    p = confirm.describe("sms_send", {"message": "x" * 700 + "END", "recipients": many, "sender_id": "ACME"})
+    assert "To 25 recipient(s)" in p and all(r in p for r in many) and "x" * 700 + "END" in p and "703 characters" in p and 'Sender ID: "ACME"' in p
 
 
 def test_the_explicit_auto_opt_in_still_falls_back_to_the_parameter(sms, monkeypatch):

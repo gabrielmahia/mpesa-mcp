@@ -48,6 +48,7 @@ import functools
 import hashlib
 import inspect
 import logging
+import math
 import os
 import re
 import threading
@@ -272,7 +273,7 @@ def _evaluate(amount, confirm_send, recipient, *, check_confirmation=True):
         value = float(amount)
     except (TypeError, ValueError):
         value = -1
-    if value <= 0:
+    if not math.isfinite(value) or value <= 0:   # NaN passes every comparison below, and adding it to the session total would switch the budget off
         return value, "BLOCKED_INVALID_AMOUNT", "Amount must be a positive number."
     if check_confirmation and os.environ.get("MPESA_REQUIRE_CONFIRMATION", "true").lower() != "false" and confirm_send is not True:
         return value, "BLOCKED_NO_CONFIRMATION", "Confirmation required: this tool sends money out of the business account. Show the user the recipient and amount, and call again with confirm_send=true only after they explicitly approve."
