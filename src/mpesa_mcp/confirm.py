@@ -212,6 +212,9 @@ class HumanConfirmation(Middleware):
                 return _result(refused)
             early = None
         else:
+            problem = s._airtime_problem(args.get("phone"), args.get("currency_code") or "KES") if tool == "airtime_send" else None
+            if problem:
+                return _result(problem)
             early = s._preflight(tool, args.get("amount"), args.get(param) if param else None)
         if early:   # refused anyway: do not ask the person to approve it
             return _refuse(s, tool, args, param, early[0], early[1]["error"])
