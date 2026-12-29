@@ -168,6 +168,8 @@ def _listed(tool):
 def test_the_recipient_allowlist_covers_every_tool_that_has_a_free_recipient(live, monkeypatch, tool):
     monkeypatch.setenv("MPESA_ALLOWED_RECIPIENTS", _listed(tool))
     other = "0799999999" if RECIPIENT_PARAMS[tool] == "phone" else "999999"
+    if tool == "airtime_send":
+        other = "+254799999999"   # airtime needs the country code
     r = fn(tool)(**_call_args(tool, other))
     assert r["success"] is False and "allowlist" in r["error"], tool
     listed_call = "+254711111111" if tool == "airtime_send" else _listed(tool)   # airtime needs E.164; the leading + must not stop it matching the list

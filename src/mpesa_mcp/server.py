@@ -1266,6 +1266,24 @@ _COUNTRY_CURRENCY = {
 }
 
 
+def _airtime_problem(phone, currency_code) -> dict | None:
+    """Why this top-up must not be sent, or None. A number without its country code is refused: 0712345678 is valid in several countries, and a local number such as 272345678
+    (Ghana) starts like another country's code, so the currency check would be skipped or would name the wrong currency."""
+    if not re.fullmatch(r"\+[1-9][0-9]{9,14}", re.sub(r"[ \-()]", "", str(phone))):
+        return {"success": False, "error": "The phone number needs its country code, starting with +, for example +254712345678. No airtime was sent."}
+    code, expected = str(currency_code).upper(), _expected_currency(phone)
+    if expected and code != expected:
+        return {
+            "success": False,
+            "error": (f"Currency mismatch: {phone} is a {expected} country but "
+                      f"currency_code='{currency_code}'. Pass currency_code='{expected}' "
+                      f"with the amount denominated in {expected}. No airtime was sent."),
+            "expected_currency": expected,
+            "provided_currency": code,
+        }
+    return None
+
+
 def _expected_currency(phone: str) -> str | None:
     digits = "".join(ch for ch in (phone or "") if ch.isdigit())
     for length in (3, 2):
@@ -1292,19 +1310,12 @@ def airtime_send(
 
     No real airtime sent in sandbox mode (AT_USERNAME=sandbox).
     """
+    problem = _airtime_problem(phone, currency_code)   # before the guard, so a refused top-up does not use up the session budget
+    if problem:
+        return problem
     blocked = _guard("airtime_send", amount, confirm_send, phone)
     if blocked:
         return blocked
-    expected = _expected_currency(phone)
-    if expected and currency_code.upper() != expected:
-        return {
-            "success": False,
-            "error": (f"Currency mismatch: {phone} is a {expected} country but "
-                      f"currency_code='{currency_code}'. Pass currency_code='{expected}' "
-                      f"with the amount denominated in {expected}. No airtime was sent."),
-            "expected_currency": expected,
-            "provided_currency": currency_code.upper(),
-        }
     _audit("airtime_send", {"phone": phone, "amount": amount}, "INITIATED")
     _at_init()
     at = africastalking.Airtime

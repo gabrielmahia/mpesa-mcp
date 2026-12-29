@@ -92,3 +92,21 @@ def test_a_non_finite_amount_is_refused_and_cannot_switch_the_budget_off(monkeyp
     assert server._guard("mpesa_b2c", 40000, True, "0712345678") is None
     assert "Session budget" in server._guard("mpesa_b2c", 20000, True, "0712345678")["error"]
     server._reset_session_spend()
+
+
+@pytest.mark.parametrize("phone", ["0712345678", "712345678", "272345678", "254712345678", "+0712345678", "+254", "", None])
+def test_airtime_to_a_number_without_its_country_code_is_refused(phone):
+    assert "country code" in server._airtime_problem(phone, "KES")["error"]
+
+
+def test_airtime_currency_must_match_the_country():
+    assert server._airtime_problem("+254 712 345 678", "kes") is None
+    assert server._airtime_problem("+255712345678", "KES")["expected_currency"] == "TZS"
+
+
+def test_a_refused_top_up_does_not_use_the_budget(monkeypatch):
+    monkeypatch.setenv("MPESA_SANDBOX", "false")
+    server._reset_session_spend()
+    fn = getattr(server.airtime_send, "fn", server.airtime_send)
+    assert fn(phone="+255712345678", amount="500", currency_code="KES", confirm_send=True)["success"] is False
+    assert server._spent_kes == 0
