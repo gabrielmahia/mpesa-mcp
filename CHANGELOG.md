@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.7.5 (2026-12-29)
+
+### Security
+- **The approval prompt can no longer be forged by the text it shows.** `remarks` and the other free-text arguments come from the model, and were printed as they were. A line break could add a second "Pay to" and "Amount" line, and blank-looking or direction-changing characters could push or reorder what the person read. Such characters are now shown as visible escapes, each free-text value stays on one quoted line, and they appear in a section marked as supplied by the AI. Attack classes from "Approve What, Exactly?" (arXiv 2610.21063).
+- **The prompt now shows the whole call.** Airtime amounts were always labelled KES, even when `currency_code` was another currency. SMS prompts listed ten recipients and 600 characters. Amounts were rounded. The prompt now shows the real currency, the exact amount, every recipient, the full message and every other argument.
+- **An amount of `nan` is refused.** It passed the cap and turned the session budget off for the rest of the session. It was reachable through `airtime_send`, whose amount is text. In the default mode each payment still needed the person's approval.
+
 ### Docs
 - Safaricom now masks customer phone numbers in M-PESA notifications (since 24 March 2026, extending to merchant and bank flows during 2026). The README and the `mpesa_pull_transactions` description now say to reconcile by receipt number, request/conversation ID or account reference, never by phone. No code change.
 

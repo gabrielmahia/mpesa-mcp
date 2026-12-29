@@ -17,10 +17,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
 from collections import OrderedDict
+from decimal import Decimal, InvalidOperation
 
 import mcp.types as mt
 from fastmcp.server.elicitation import AcceptedElicitation
@@ -35,7 +37,6 @@ GUARDED = {"mpesa_b2c": "phone", "mpesa_business_paybill": "receiver_paybill", "
 SMS_TOOLS = ("sms_send",)
 CONFIRM_KEY = "mpesa_confirm"
 APPROVAL_TTL_SECONDS = 300
-_REFERENCE_PARAMS = ("account_reference", "remarks", "occasion", "transaction_id")
 _consumed: OrderedDict = OrderedDict()
 _consumed_lock = threading.Lock()
 
@@ -75,16 +76,69 @@ def state_is_valid_and_consume(state, tool: str, args: dict, now: float | None =
     return True
 
 
+# Characters that Python calls printable but that draw as blank space, so they can push text out of view.
+_BLANK_LOOKALIKES = "\u115f\u1160\u2800\u3164\uffa0"
+_MAX_TEXT = 200
+
+
+def _visible(value, limit: int | None = _MAX_TEXT) -> str:
+    """Text the model supplied, made safe to show: every control, direction, zero-width and blank-lookalike character becomes a visible escape, so the text stays on one line,
+    cannot be reordered and cannot hide anything. Backslash is escaped too, so two different values never look the same. A cut is announced with the number of characters left out."""
+    out = []
+    for ch in str(value):
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch.isprintable() and ch not in _BLANK_LOOKALIKES:
+            out.append(ch)
+        else:
+            out.append(f"\\u{{{ord(ch):04x}}}")
+    s = "".join(out)
+    s = re.sub(r" {4,}", lambda m: f"\\u{{0020 x{len(m.group())}}}", s)
+    return s if limit is None or len(s) <= limit else f"{s[:limit]} [... {len(s) - limit} more characters NOT SHOWN]"
+
+
+def _quoted(value, limit: int | None = _MAX_TEXT) -> str:
+    return f'"{_visible(value, limit)}"' if isinstance(value, str) else _visible(value, limit)
+
+
+def _payee(value) -> str:
+    """A plain number is shown as it is. Anything else is quoted, with every non-ASCII character escaped (other scripts have digits that look like ours)."""
+    text = str(value)
+    if re.fullmatch(r"\+?[0-9][0-9 \-]*", text) and "  " not in text:
+        return text
+    return '"' + "".join(c if ord(c) < 128 else f"\\u{{{ord(c):04x}}}" for c in _visible(text)) + '"'
+
+
 def _describe_sms(args: dict) -> str:
-    """What the person is shown for an SMS: the full message and the recipients (the first ten, then the count), because approving blind defeats the check."""
-    recipients = list(args.get("recipients") or [])
-    shown = ", ".join(str(r) for r in recipients[:10]) + (f" and {len(recipients) - 10} more" if len(recipients) > 10 else "")
-    message = str(args.get("message", ""))
-    lines = ["Approve sending this SMS from your Africa's Talking account?", "", "Tool: sms_send", f"To {len(recipients)} recipient(s): {shown}"]
+    """What the person is shown for an SMS: every recipient and the whole message, because approving part of it blind defeats the check. Each message line is prefixed, so text inside
+    the message cannot pass for part of this prompt."""
+    recipients, message = list(args.get("recipients") or []), str(args.get("message", ""))
+    lines = ["Approve sending this SMS from your Africa's Talking account?", "", "Tool: sms_send", f"To {len(recipients)} recipient(s): " + ", ".join(_payee(r) for r in recipients)]
     if args.get("sender_id"):
-        lines.append(f"Sender ID: {args['sender_id']}")
-    lines += ["Message:", message if len(message) <= 600 else message[:600] + " [...]", "", "Approve only if you asked for exactly this message to exactly these people."]
+        lines.append(f"Sender ID: {_quoted(args['sender_id'])}")
+    lines.append(f"Message ({len(message)} characters, written by the AI):")
+    lines += [f"  | {_visible(line, None)}" for line in message.split("\n")]
+    lines += _other_settings(args, {"recipients", "message", "sender_id"})
+    lines += ["", "Approve only if you asked for exactly this message to exactly these people."]
     return "\n".join(lines)
+
+
+def _other_settings(args: dict, shown: set) -> list[str]:
+    """Every argument not shown elsewhere. The approval covers the whole call, so nothing in it may be left out of the prompt."""
+    return [f"  {_visible(k)}: {_quoted(v)}" for k, v in args.items() if k not in shown | {"confirm_send"} and v not in (None, "")]
+
+
+def _amount_text(args: dict) -> str:
+    """The exact amount in its own currency. Never rounded, and never labelled KES when it is not."""
+    raw, currency = args.get("amount"), args.get("currency_code") or "KES"
+    try:
+        value = Decimal(str(raw).strip())
+        shown = f"{value:,f}" if value.is_finite() else _quoted(raw)
+    except InvalidOperation:
+        shown = _quoted(raw)
+    return f"{_visible(str(currency).upper(), 12)} {shown}"
 
 
 def describe(tool: str, args: dict) -> str:
@@ -95,21 +149,24 @@ def describe(tool: str, args: dict) -> str:
     param = GUARDED[tool]
     lines = ["Approve this payment from your M-PESA account?", "", f"Tool: {tool}"]
     if param and args.get(param) is not None:
-        given, norm = str(args[param]), s._normalize_recipient(args[param])
+        given, norm = _payee(args[param]), _payee(s._normalize_recipient(args[param]))
         lines.append(f"Pay to: {given}" + (f" (= {norm})" if norm != given else ""))
-    try:
-        lines.append(f"Amount: KES {float(args.get('amount')):,.0f}")
-    except (TypeError, ValueError):
-        lines.append(f"Amount: {args.get('amount')}")
-    for k in _REFERENCE_PARAMS:
-        if args.get(k) not in (None, ""):
-            lines.append(f"{k.replace('_', ' ').capitalize()}: {args[k]}")
+    lines.append(f"Amount: {_amount_text(args)}")
+    if args.get("transaction_id") not in (None, ""):
+        receipt = str(args["transaction_id"])
+        lines.append(f"Transaction id: {receipt if receipt.isascii() and receipt.isalnum() else _quoted(receipt)}")
+    in_kes = str(args.get("currency_code") or "KES").upper() == "KES"
+    if not in_kes:
+        lines.append("Note: this is not in KES. The spending limits compare the number only and do not convert currency.")
     budget = s._session_budget()
-    if budget:
+    if budget and in_kes:
         try:
             lines.append(f"Session budget left after this: KES {max(budget - s._spent_kes - float(args.get('amount')), 0):,.0f}")
         except (TypeError, ValueError):
             pass
+    other = _other_settings(args, {param, "amount", "currency_code", "transaction_id"})
+    if other:
+        lines += ["", "Text and settings supplied by the AI (not verified):", *other]
     lines += ["", "Approve only if you asked for exactly this payment."]
     return "\n".join(lines)
 
